@@ -24,6 +24,9 @@ resource "aws_secretsmanager_secret_version" "task_runner_auth_token" {
 
 locals {
   # Base environment variables for n8n container
+  # A name in var.additional_n8n_env_vars replaces the module's own value for it, so callers can tune any setting.
+  additional_n8n_env_names = [for e in var.additional_n8n_env_vars : e.name]
+
   n8n_base_environment = [
     {
       name  = "NODE_ENV"
@@ -420,10 +423,14 @@ resource "aws_ecs_task_definition" "taskdef" {
         ]
         # Conditionally add SMTP, task runner, and additional environment variables
         environment = concat(
-          local.n8n_base_environment,
-          var.smtp_host != null ? local.n8n_smtp_environment : [],
-          local.main_environment_overrides,
-          local.task_runner_n8n_environment,
+          [
+            for e in concat(
+              local.n8n_base_environment,
+              var.smtp_host != null ? local.n8n_smtp_environment : [],
+              local.main_environment_overrides,
+              local.task_runner_n8n_environment,
+            ) : e if !contains(local.additional_n8n_env_names, e.name)
+          ],
           var.additional_n8n_env_vars
         )
         secrets = concat(
@@ -459,9 +466,9 @@ resource "aws_ecs_task_definition" "taskdef" {
     # Task runner sidecar container (only if external mode and main needs it)
     local.main_needs_task_runner ? [
       {
-        name      = "task-runner"
-        image     = var.task_runner_image
-        essential = false
+        name        = "task-runner"
+        image       = var.task_runner_image
+        essential   = false
         environment = local.task_runner_sidecar_environment
         secrets = [
           {
@@ -534,10 +541,14 @@ resource "aws_ecs_task_definition" "worker" {
         ]
         # Worker-specific environment with concurrency limit override, task runner config, and additional vars
         environment = concat(
-          local.n8n_base_environment,
-          var.smtp_host != null ? local.n8n_smtp_environment : [],
-          local.worker_environment_overrides,
-          local.task_runner_n8n_environment,
+          [
+            for e in concat(
+              local.n8n_base_environment,
+              var.smtp_host != null ? local.n8n_smtp_environment : [],
+              local.worker_environment_overrides,
+              local.task_runner_n8n_environment,
+            ) : e if !contains(local.additional_n8n_env_names, e.name)
+          ],
           var.additional_n8n_env_vars
         )
         secrets = concat(
@@ -572,9 +583,9 @@ resource "aws_ecs_task_definition" "worker" {
     # Task runner sidecar container (only if external mode)
     local.worker_needs_task_runner ? [
       {
-        name      = "task-runner"
-        image     = var.task_runner_image
-        essential = false
+        name        = "task-runner"
+        image       = var.task_runner_image
+        essential   = false
         environment = local.task_runner_sidecar_environment
         secrets = [
           {
@@ -713,7 +724,7 @@ resource "aws_security_group" "browserless" {
   count  = var.browserless_enabled ? 1 : 0
   name   = "${var.prefix}-browserless-sg"
   vpc_id = local.vpc_id
-  
+
   ingress {
     description = "WebSocket access from n8n"
     from_port   = 3000
@@ -723,7 +734,7 @@ resource "aws_security_group" "browserless" {
       aws_security_group.n8n.id
     ]
   }
-  
+
   egress {
     description      = "Allow all outbound traffic"
     from_port        = 0
@@ -837,13 +848,13 @@ resource "aws_ecs_service" "browserless" {
   triggers = {
     redeployment = var.ecs_redeployment_trigger
   }
-  
+
   capacity_provider_strategy {
     capacity_provider = var.fargate_type
     weight            = 100
     base              = 1
   }
-  
+
   network_configuration {
     subnets = local.ecs_subnets
     security_groups = [
@@ -852,7 +863,7 @@ resource "aws_ecs_service" "browserless" {
     # Only assign public IP when using public subnets
     assign_public_ip = !var.use_private_subnets && length(var.subnet_ids) == 0
   }
-  
+
   service_registries {
     registry_arn = aws_service_discovery_service.browserless[0].arn
   }

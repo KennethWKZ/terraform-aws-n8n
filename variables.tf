@@ -489,6 +489,6 @@ variable "additional_n8n_env_vars" {
     name  = string
     value = string
   }))
-  description = "Additional environment variables to pass to n8n containers"
+  description = "Additional environment variables for the n8n main and worker containers; a name the module also sets replaces the module's value"
   default     = []
 }
